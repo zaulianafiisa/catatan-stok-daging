@@ -308,6 +308,13 @@
       margin-top: 2px;
     }
 
+    .item-date {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+      font-weight: 600;
+    }
+
     .status-pill {
       padding: 5px 12px;
       border-radius: 999px;
@@ -321,6 +328,7 @@
 
     .item-controls {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
@@ -328,16 +336,18 @@
 
     .qty-group {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
     }
 
     .btn-qty {
-      width: 56px;
-      height: 56px;
+      min-width: 52px;
+      height: 52px;
+      padding: 0 10px;
       border-radius: 14px;
       border: none;
-      font-size: 30px;
+      font-size: 24px;
       font-weight: 800;
       cursor: pointer;
       display: flex;
@@ -345,16 +355,21 @@
       justify-content: center;
     }
 
+    .btn-qty.btn-step {
+      font-size: 16px;
+      min-width: 56px;
+    }
+
     .btn-minus { background: #fee2e2; color: #b91c1c; }
     .btn-plus { background: #dcfce7; color: #15803d; }
 
     .qty-display {
-      min-width: 90px;
+      min-width: 92px;
       text-align: center;
       font-size: 24px;
       font-weight: 800;
       cursor: pointer;
-      padding: 8px 6px;
+      padding: 8px 8px;
       border-radius: 10px;
       background: #f1f5f9;
     }
@@ -407,6 +422,8 @@
       border-radius: 20px;
       padding: 22px;
       box-shadow: 0 20px 40px rgba(0, 0, 0, 0.25);
+      max-height: 92vh;
+      overflow-y: auto;
     }
 
     .modal h2 {
@@ -568,6 +585,10 @@
             <option value="pcs">pcs</option>
           </select>
         </div>
+        <div class="field">
+          <label for="item-date">Tanggal Masuk</label>
+          <input type="date" id="item-date" />
+        </div>
         <div class="modal-btns">
           <button type="button" class="btn-cancel" id="close-modal-btn">Batal</button>
           <button type="submit" class="btn-primary">Simpan</button>
@@ -600,7 +621,6 @@
       orderBy
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-    // Konfigurasi Firebase stok-daging-toko milikmu
     const firebaseConfig = {
       apiKey: "AIzaSyCEZD9KQvYvL09nNR-gLeM_ZiP2Vo1npIs",
       authDomain: "stok-daging-toko.firebaseapp.com",
@@ -616,14 +636,12 @@
     const db = getFirestore(app);
     const colRef = collection(db, "daging_stok");
 
-    // Register Service Worker (PWA)
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
       });
     }
 
-    // Elements
     const loginScreen = document.getElementById("login-screen");
     const appScreen = document.getElementById("app-screen");
     const loginForm = document.getElementById("login-form");
@@ -647,6 +665,7 @@
     const itemCatInput = document.getElementById("item-cat");
     const itemQtyInput = document.getElementById("item-qty");
     const itemUnitInput = document.getElementById("item-unit");
+    const itemDateInput = document.getElementById("item-date");
     const deleteItemBtn = document.getElementById("delete-item-btn");
     const toastEl = document.getElementById("toast");
 
@@ -654,13 +673,28 @@
     let currentFilter = "all";
     let unsubscribe = null;
 
+    function getTodayIso() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function formatDateId(isoDate) {
+      if (!isoDate) return "";
+      const parts = isoDate.split("-");
+      if (parts.length !== 3) return isoDate;
+      const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      return dt.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+    }
+
     function showToast(msg) {
       toastEl.textContent = msg;
       toastEl.classList.add("show");
       setTimeout(() => toastEl.classList.remove("show"), 2000);
     }
 
-    // AUTH STATE
     onAuthStateChanged(auth, (user) => {
       if (user) {
         loginScreen.style.display = "none";
@@ -699,7 +733,6 @@
       }
     });
 
-    // REALTIME FIRESTORE SYNC
     function startSync() {
       syncStatus.textContent = "Menghubungkan...";
       const q = query(colRef, orderBy("nama"));
@@ -717,7 +750,6 @@
       );
     }
 
-    // RENDER
     function render() {
       const q = searchInput.value.trim().toLowerCase();
       const totalCount = items.length;
@@ -750,7 +782,11 @@
       meatListEl.innerHTML = "";
       filtered.forEach((item) => {
         const stok = Number(item.stok) || 0;
+        const unit = item.satuan || "kg";
         const isOut = stok <= 0;
+        const dateLabel = item.tanggalMasuk ? `Masuk: ${formatDateId(item.tanggalMasuk)}` : "";
+        const showHalfButtons = unit === "kg";
+
         const card = document.createElement("div");
         card.className = "item-card" + (isOut ? " out" : "");
         card.innerHTML = `
@@ -758,6 +794,7 @@
             <div>
               <p class="item-name">${escapeHtml(item.nama)}</p>
               <div class="item-cat">${escapeHtml(item.kategori || "Lainnya")}</div>
+              ${dateLabel ? `<div class="item-date">${escapeHtml(dateLabel)}</div>` : ""}
             </div>
             <span class="status-pill ${isOut ? "out" : "ok"}">
               ${isOut ? "HABIS" : "ADA"}
@@ -765,18 +802,21 @@
           </div>
           <div class="item-controls">
             <div class="qty-group">
-              <button class="btn-qty btn-minus" aria-label="Kurangi">−</button>
+              ${showHalfButtons ? `<button class="btn-qty btn-step btn-minus" data-delta="-0.5" aria-label="Kurangi 0.5">-0.5</button>` : ""}
+              <button class="btn-qty btn-minus" data-delta="-1" aria-label="Kurangi 1">−</button>
               <div class="qty-display" title="Ketuk untuk ubah angka">
-                ${stok} <span class="qty-unit">${escapeHtml(item.satuan || "kg")}</span>
+                ${stok} <span class="qty-unit">${escapeHtml(unit)}</span>
               </div>
-              <button class="btn-qty btn-plus" aria-label="Tambah">+</button>
+              <button class="btn-qty btn-plus" data-delta="1" aria-label="Tambah 1">+</button>
+              ${showHalfButtons ? `<button class="btn-qty btn-step btn-plus" data-delta="0.5" aria-label="Tambah 0.5">+0.5</button>` : ""}
             </div>
             <button class="btn-edit">Ubah</button>
           </div>
         `;
 
-        card.querySelector(".btn-minus").addEventListener("click", () => adjustQty(item, -1));
-        card.querySelector(".btn-plus").addEventListener("click", () => adjustQty(item, 1));
+        card.querySelectorAll("[data-delta]").forEach((btn) => {
+          btn.addEventListener("click", () => adjustQty(item, Number(btn.dataset.delta)));
+        });
         card.querySelector(".qty-display").addEventListener("click", () => openEditModal(item));
         card.querySelector(".btn-edit").addEventListener("click", () => openEditModal(item));
         meatListEl.appendChild(card);
@@ -803,7 +843,6 @@
       }
     }
 
-    // FILTER & SEARCH
     searchInput.addEventListener("input", render);
     filterBtns.forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -814,7 +853,10 @@
       });
     });
 
-    // MODAL
+    itemUnitInput.addEventListener("change", () => {
+      itemQtyInput.step = itemUnitInput.value === "kg" ? "0.5" : "1";
+    });
+
     document.getElementById("open-add-btn").addEventListener("click", () => {
       modalTitle.textContent = "Tambah Jenis Daging";
       itemIdInput.value = "";
@@ -822,96 +864,3 @@
       itemCatInput.value = "Sapi";
       itemQtyInput.value = "0";
       itemUnitInput.value = "kg";
-      deleteItemBtn.style.display = "none";
-      itemModal.classList.add("show");
-      setTimeout(() => itemNameInput.focus(), 100);
-    });
-
-    function openEditModal(item) {
-      modalTitle.textContent = "Ubah Data Daging";
-      itemIdInput.value = item.id;
-      itemNameInput.value = item.nama;
-      itemCatInput.value = item.kategori || "Sapi";
-      itemQtyInput.value = Number(item.stok) || 0;
-      itemUnitInput.value = item.satuan || "kg";
-      deleteItemBtn.style.display = "block";
-      itemModal.classList.add("show");
-    }
-
-    document.getElementById("close-modal-btn").addEventListener("click", () => {
-      itemModal.classList.remove("show");
-    });
-
-    itemModal.addEventListener("click", (e) => {
-      if (e.target === itemModal) itemModal.classList.remove("show");
-    });
-
-    itemForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const id = itemIdInput.value;
-      const data = {
-        nama: itemNameInput.value.trim(),
-        kategori: itemCatInput.value,
-        stok: Math.max(0, Number(itemQtyInput.value) || 0),
-        satuan: itemUnitInput.value,
-        updatedAt: serverTimestamp()
-      };
-      if (!data.nama) return;
-
-      try {
-        if (id) {
-          await updateDoc(doc(db, "daging_stok", id), data);
-          showToast("✓ Data diperbarui");
-        } else {
-          await addDoc(colRef, data);
-          showToast("✓ Daging ditambahkan");
-        }
-        itemModal.classList.remove("show");
-      } catch (err) {
-        showToast("Gagal menyimpan data");
-      }
-    });
-
-    deleteItemBtn.addEventListener("click", async () => {
-      const id = itemIdInput.value;
-      if (!id) return;
-      if (confirm(`Hapus "${itemNameInput.value}" dari daftar?`)) {
-        try {
-          await deleteDoc(doc(db, "daging_stok", id));
-          itemModal.classList.remove("show");
-          showToast("Daging dihapus");
-        } catch (err) {
-          showToast("Gagal menghapus data");
-        }
-      }
-    });
-
-    // SALIN REKAP WHATSAPP
-    document.getElementById("copy-wa-btn").addEventListener("click", async () => {
-      const ada = items.filter((i) => Number(i.stok) > 0);
-      const habis = items.filter((i) => Number(i.stok) <= 0);
-      const tanggal = new Date().toLocaleDateString("id-ID", {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric"
-      });
-
-      let text = `🥩 *STOK DAGING* (${tanggal})\n\n`;
-      text += `✅ *ADA STOK (${ada.length})*\n`;
-      text += ada.length
-        ? ada.map((i) => `• ${i.nama}: ${i.stok} ${i.satuan || "kg"}`).join("\n")
-        : "-";
-      text += `\n\n❌ *HABIS (${habis.length})*\n`;
-      text += habis.length ? habis.map((i) => `• ${i.nama}`).join("\n") : "-";
-
-      try {
-        await navigator.clipboard.writeText(text);
-        showToast("✓ Rekap disalin! Tinggal tempel di WA");
-      } catch {
-        prompt("Salin teks ini untuk WA:", text);
-      }
-    });
-  </script>
-</body>
-</html>
