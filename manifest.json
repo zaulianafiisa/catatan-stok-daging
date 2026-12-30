@@ -1,0 +1,15 @@
+{
+  "name": "Catatan Stok Daging",
+  "short_name": "Stok Daging",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#b91c1c",
+  "icons": [
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
