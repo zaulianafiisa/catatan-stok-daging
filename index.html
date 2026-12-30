@@ -533,4 +533,434 @@
         </div>
       </div>
 
-      <input type="search" id="search-input" class="
+      <input type="search" id="search-input" class="search-box" placeholder="🔍 Cari nama daging..." />
+
+      <div class="filters">
+        <button class="filter-btn active" data-filter="all">Semua</button>
+        <button class="filter-btn" data-filter="ok">Ada Stok</button>
+        <button class="filter-btn" data-filter="out">Habis</button>
+      </div>
+
+      <div class="actions-row">
+        <button class="btn-action btn-add" id="open-add-btn">➕ Tambah Daging</button>
+        <button class="btn-action btn-wa" id="copy-wa-btn">📋 Salin ke WA</button>
+      </div>
+
+      <div class="list" id="meat-list"></div>
+    </div>
+  </div>
+
+  <!-- MODAL TAMBAH / EDIT -->
+  <div class="modal-backdrop" id="item-modal">
+    <div class="modal">
+      <h2 id="modal-title">Tambah Jenis Daging</h2>
+      <form id="item-form">
+        <input type="hidden" id="item-id" />
+        <div class="field">
+          <label for="item-name">Nama Daging</label>
+          <input type="text" id="item-name" placeholder="Contoh: Has Dalam Sapi" required />
+        </div>
+        <div class="field">
+          <label for="item-cat">Kategori</label>
+          <select id="item-cat">
+            <option value="Sapi">Sapi</option>
+            <option value="Ayam">Ayam</option>
+            <option value="Kambing">Kambing</option>
+            <option value="Bebek">Bebek</option>
+            <option value="Jeroan">Jeroan</option>
+            <option value="Olahan / Beku">Olahan / Beku</option>
+            <option value="Lainnya">Lainnya</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="item-qty">Jumlah Stok</label>
+          <input type="number" id="item-qty" min="0" step="0.5" value="0" required />
+        </div>
+        <div class="field">
+          <label for="item-unit">Satuan</label>
+          <select id="item-unit">
+            <option value="kg">kg</option>
+            <option value="pack">pack</option>
+            <option value="ekor">ekor</option>
+            <option value="pcs">pcs</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="item-date">Tanggal Masuk</label>
+          <input type="date" id="item-date" />
+        </div>
+        <div class="modal-btns">
+          <button type="button" class="btn-cancel" id="close-modal-btn">Batal</button>
+          <button type="submit" class="btn-primary">Simpan</button>
+        </div>
+        <button type="button" class="btn-delete" id="delete-item-btn" style="display:none;">🗑️ Hapus Jenis Daging</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast"></div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import {
+      getAuth,
+      signInWithEmailAndPassword,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      onSnapshot,
+      addDoc,
+      updateDoc,
+      deleteDoc,
+      doc,
+      serverTimestamp,
+      query,
+      orderBy
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCEZD9KQvYvL09nNR-gLeM_ZiP2Vo1npIs",
+      authDomain: "stok-daging-toko.firebaseapp.com",
+      projectId: "stok-daging-toko",
+      storageBucket: "stok-daging-toko.firebasestorage.app",
+      messagingSenderId: "726437752456",
+      appId: "1:726437752456:web:1739fb050120171a59b93d",
+      measurementId: "G-MRCYLJLFKJ"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const colRef = collection(db, "daging_stok");
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+
+    const loginScreen = document.getElementById("login-screen");
+    const appScreen = document.getElementById("app-screen");
+    const loginForm = document.getElementById("login-form");
+    const loginError = document.getElementById("login-error");
+    const loginBtn = document.getElementById("login-btn");
+    const logoutBtn = document.getElementById("logout-btn");
+    const syncStatus = document.getElementById("sync-status");
+
+    const meatListEl = document.getElementById("meat-list");
+    const searchInput = document.getElementById("search-input");
+    const sumTotal = document.getElementById("sum-total");
+    const sumOk = document.getElementById("sum-ok");
+    const sumEmpty = document.getElementById("sum-empty");
+    const filterBtns = document.querySelectorAll(".filter-btn");
+
+    const itemModal = document.getElementById("item-modal");
+    const modalTitle = document.getElementById("modal-title");
+    const itemForm = document.getElementById("item-form");
+    const itemIdInput = document.getElementById("item-id");
+    const itemNameInput = document.getElementById("item-name");
+    const itemCatInput = document.getElementById("item-cat");
+    const itemQtyInput = document.getElementById("item-qty");
+    const itemUnitInput = document.getElementById("item-unit");
+    const itemDateInput = document.getElementById("item-date");
+    const deleteItemBtn = document.getElementById("delete-item-btn");
+    const toastEl = document.getElementById("toast");
+
+    let items = [];
+    let currentFilter = "all";
+    let unsubscribe = null;
+
+    function getTodayIso() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function formatDateId(isoDate) {
+      if (!isoDate) return "";
+      const parts = isoDate.split("-");
+      if (parts.length !== 3) return isoDate;
+      const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+      return dt.toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      setTimeout(() => toastEl.classList.remove("show"), 2000);
+    }
+
+    onAuthStateChanged(auth, (user) => {
+      if (user) {
+        loginScreen.style.display = "none";
+        appScreen.style.display = "block";
+        startSync();
+      } else {
+        if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+        loginScreen.style.display = "flex";
+        appScreen.style.display = "none";
+      }
+    });
+
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      loginError.style.display = "none";
+      loginBtn.textContent = "Memeriksa...";
+      loginBtn.disabled = true;
+      try {
+        await signInWithEmailAndPassword(
+          auth,
+          document.getElementById("login-email").value.trim(),
+          document.getElementById("login-password").value
+        );
+      } catch (err) {
+        loginError.textContent = "Email atau password salah. Coba cek lagi ya.";
+        loginError.style.display = "block";
+      } finally {
+        loginBtn.textContent = "Masuk";
+        loginBtn.disabled = false;
+      }
+    });
+
+    logoutBtn.addEventListener("click", async () => {
+      if (confirm("Yakin mau keluar dari akun toko?")) {
+        await signOut(auth);
+      }
+    });
+
+    function startSync() {
+      syncStatus.textContent = "Menghubungkan...";
+      const q = query(colRef, orderBy("nama"));
+      unsubscribe = onSnapshot(
+        q,
+        (snapshot) => {
+          items = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
+          syncStatus.textContent = "✓ Tersimpan otomatis";
+          render();
+        },
+        (err) => {
+          syncStatus.textContent = "⚠ Gagal sambung";
+          showToast("Gagal memuat data dari cloud");
+        }
+      );
+    }
+
+    function render() {
+      const q = searchInput.value.trim().toLowerCase();
+      const totalCount = items.length;
+      const okCount = items.filter((i) => Number(i.stok) > 0).length;
+      const emptyCount = totalCount - okCount;
+
+      sumTotal.textContent = totalCount;
+      sumOk.textContent = okCount;
+      sumEmpty.textContent = emptyCount;
+
+      const filtered = items.filter((item) => {
+        const matchesQuery =
+          item.nama.toLowerCase().includes(q) ||
+          (item.kategori || "").toLowerCase().includes(q);
+        const isAvailable = Number(item.stok) > 0;
+        if (currentFilter === "ok" && !isAvailable) return false;
+        if (currentFilter === "out" && isAvailable) return false;
+        return matchesQuery;
+      });
+
+      if (filtered.length === 0) {
+        meatListEl.innerHTML = `<div class="empty-state">${
+          totalCount === 0
+            ? 'Belum ada catatan daging.<br/>Tekan tombol <b>➕ Tambah Daging</b> di atas.'
+            : "Tidak ada daging yang cocok dengan pencarian."
+        }</div>`;
+        return;
+      }
+
+      meatListEl.innerHTML = "";
+      filtered.forEach((item) => {
+        const stok = Number(item.stok) || 0;
+        const unit = item.satuan || "kg";
+        const isOut = stok <= 0;
+        const dateLabel = item.tanggalMasuk ? `Masuk: ${formatDateId(item.tanggalMasuk)}` : "";
+        const showHalfButtons = unit === "kg";
+
+        const card = document.createElement("div");
+        card.className = "item-card" + (isOut ? " out" : "");
+        card.innerHTML = `
+          <div class="item-top">
+            <div>
+              <p class="item-name">${escapeHtml(item.nama)}</p>
+              <div class="item-cat">${escapeHtml(item.kategori || "Lainnya")}</div>
+              ${dateLabel ? `<div class="item-date">${escapeHtml(dateLabel)}</div>` : ""}
+            </div>
+            <span class="status-pill ${isOut ? "out" : "ok"}">
+              ${isOut ? "HABIS" : "ADA"}
+            </span>
+          </div>
+          <div class="item-controls">
+            <div class="qty-group">
+              ${showHalfButtons ? `<button class="btn-qty btn-step btn-minus" data-delta="-0.5" aria-label="Kurangi 0.5">-0.5</button>` : ""}
+              <button class="btn-qty btn-minus" data-delta="-1" aria-label="Kurangi 1">−</button>
+              <div class="qty-display" title="Ketuk untuk ubah angka">
+                ${stok} <span class="qty-unit">${escapeHtml(unit)}</span>
+              </div>
+              <button class="btn-qty btn-plus" data-delta="1" aria-label="Tambah 1">+</button>
+              ${showHalfButtons ? `<button class="btn-qty btn-step btn-plus" data-delta="0.5" aria-label="Tambah 0.5">+0.5</button>` : ""}
+            </div>
+            <button class="btn-edit">Ubah</button>
+          </div>
+        `;
+
+        card.querySelectorAll("[data-delta]").forEach((btn) => {
+          btn.addEventListener("click", () => adjustQty(item, Number(btn.dataset.delta)));
+        });
+        card.querySelector(".qty-display").addEventListener("click", () => openEditModal(item));
+        card.querySelector(".btn-edit").addEventListener("click", () => openEditModal(item));
+        meatListEl.appendChild(card);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function adjustQty(item, delta) {
+      const next = Math.max(0, Math.round((Number(item.stok) + delta) * 100) / 100);
+      try {
+        await updateDoc(doc(db, "daging_stok", item.id), {
+          stok: next,
+          updatedAt: serverTimestamp()
+        });
+      } catch (e) {
+        showToast("Gagal menyimpan perubahan");
+      }
+    }
+
+    searchInput.addEventListener("input", render);
+    filterBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        filterBtns.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        currentFilter = btn.dataset.filter;
+        render();
+      });
+    });
+
+    itemUnitInput.addEventListener("change", () => {
+      itemQtyInput.step = itemUnitInput.value === "kg" ? "0.5" : "1";
+    });
+
+    document.getElementById("open-add-btn").addEventListener("click", () => {
+      modalTitle.textContent = "Tambah Jenis Daging";
+      itemIdInput.value = "";
+      itemNameInput.value = "";
+      itemCatInput.value = "Sapi";
+      itemQtyInput.value = "0";
+      itemUnitInput.value = "kg";
+      itemQtyInput.step = "0.5";
+      itemDateInput.value = getTodayIso();
+      deleteItemBtn.style.display = "none";
+      itemModal.classList.add("show");
+      setTimeout(() => itemNameInput.focus(), 100);
+    });
+
+    function openEditModal(item) {
+      modalTitle.textContent = "Ubah Data Daging";
+      itemIdInput.value = item.id;
+      itemNameInput.value = item.nama;
+      itemCatInput.value = item.kategori || "Sapi";
+      itemQtyInput.value = Number(item.stok) || 0;
+      itemUnitInput.value = item.satuan || "kg";
+      itemQtyInput.step = itemUnitInput.value === "kg" ? "0.5" : "1";
+      itemDateInput.value = item.tanggalMasuk || getTodayIso();
+      deleteItemBtn.style.display = "block";
+      itemModal.classList.add("show");
+    }
+
+    document.getElementById("close-modal-btn").addEventListener("click", () => {
+      itemModal.classList.remove("show");
+    });
+
+    itemModal.addEventListener("click", (e) => {
+      if (e.target === itemModal) itemModal.classList.remove("show");
+    });
+
+    itemForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = itemIdInput.value;
+      const data = {
+        nama: itemNameInput.value.trim(),
+        kategori: itemCatInput.value,
+        stok: Math.max(0, Number(itemQtyInput.value) || 0),
+        satuan: itemUnitInput.value,
+        tanggalMasuk: itemDateInput.value || getTodayIso(),
+        updatedAt: serverTimestamp()
+      };
+      if (!data.nama) return;
+
+      try {
+        if (id) {
+          await updateDoc(doc(db, "daging_stok", id), data);
+          showToast("✓ Data diperbarui");
+        } else {
+          await addDoc(colRef, data);
+          showToast("✓ Daging ditambahkan");
+        }
+        itemModal.classList.remove("show");
+      } catch (err) {
+        showToast("Gagal menyimpan data");
+      }
+    });
+
+    deleteItemBtn.addEventListener("click", async () => {
+      const id = itemIdInput.value;
+      if (!id) return;
+      if (confirm(`Hapus "${itemNameInput.value}" dari daftar?`)) {
+        try {
+          await deleteDoc(doc(db, "daging_stok", id));
+          itemModal.classList.remove("show");
+          showToast("Daging dihapus");
+        } catch (err) {
+          showToast("Gagal menghapus data");
+        }
+      }
+    });
+
+    document.getElementById("copy-wa-btn").addEventListener("click", async () => {
+      const ada = items.filter((i) => Number(i.stok) > 0);
+      const habis = items.filter((i) => Number(i.stok) <= 0);
+      const tanggal = new Date().toLocaleDateString("id-ID", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+
+      let text = `🥩 *STOK DAGING* (${tanggal})\n\n`;
+      text += `✅ *ADA STOK (${ada.length})*\n`;
+      text += ada.length
+        ? ada.map((i) => {
+            const tgl = i.tanggalMasuk ? ` [masuk ${formatDateId(i.tanggalMasuk)}]` : "";
+            return `• ${i.nama}: ${i.stok} ${i.satuan || "kg"}${tgl}`;
+          }).join("\n")
+        : "-";
+      text += `\n\n❌ *HABIS (${habis.length})*\n`;
+      text += habis.length ? habis.map((i) => `• ${i.nama}`).join("\n") : "-";
+
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("✓ Rekap disalin! Tinggal tempel di WA");
+      } catch {
+        prompt("Salin teks ini untuk WA:", text);
+      }
+    });
+  </script>
+</body>
+</html>
